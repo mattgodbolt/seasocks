@@ -24,7 +24,6 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 #include "internal/Config.h"
-#include "internal/LogStream.h"
 
 #include "seasocks/Connection.h"
 #include "seasocks/Logger.h"
@@ -72,6 +71,7 @@ struct EventBits {
     }
 };
 
+[[maybe_unused]]
 std::ostream& operator<<(std::ostream& o, const EventBits& b) {
     uint32_t bits = b.bits;
 #define DO_BIT(NAME)              \
@@ -192,7 +192,7 @@ Server::Server(std::shared_ptr<Logger> logger)
 
     _epollFd = epoll_create(10);
     if (_epollFd == EpollBadHandle) {
-        LS_ERROR(_logger, "Unable to create epoll: " << getLastError());
+        log::Error(_logger, "Unable to create epoll: ", getLastError());
         return;
     }
 
@@ -202,21 +202,21 @@ Server::Server(std::shared_ptr<Logger> logger)
     _eventFd = ::CreateEvent(0, 0, 0, 0);
 #endif
     if (_eventFd == EpollBadHandle) {
-        LS_ERROR(_logger, "Unable to create event FD: " << getLastError());
+        log::Error(_logger, "Unable to create event FD: ", getLastError());
         return;
     }
 
 #ifndef _WIN32
     epoll_event eventWake = {EPOLLIN, {&_eventFd}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_ADD, _eventFd, &eventWake) == -1) {
-        LS_ERROR(_logger, "Unable to add wake socket to epoll: " << getLastError());
+        log::Error(_logger, "Unable to add wake socket to epoll: ", getLastError());
         return;
     }
 #endif
 }
 
 Server::~Server() {
-    LS_INFO(_logger, "Server destruction");
+    log::Info(_logger, "Server destruction");
     shutdown();
 // Only shut the eventfd and epoll at the very end
 #ifndef _WIN32
@@ -251,14 +251,14 @@ bool Server::makeNonBlocking(NativeSocketType fd) const {
     int yesPlease = 1;
 #ifndef _WIN32
     if (ioctl(fd, FIONBIO, &yesPlease) != 0) {
-        LS_ERROR(_logger, "Unable to make FD non-blocking: " << getLastError());
+        log::Error(_logger, "Unable to make FD non-blocking: ", getLastError());
         return false;
     }
     return true;
 #else
     u_long yp = yesPlease;
     if (ioctl(fd, FIONBIO, &yp) != 0) {
-        LS_ERROR(_logger, "Unable to make FD non-blocking: " << getLastError());
+        log::Error(_logger, "Unable to make FD non-blocking: ", getLastError());
         return false;
     }
     return true;
@@ -273,7 +273,7 @@ bool Server::configureSocket(NativeSocketType fd) const {
     // signature of ::setsockopt in Windows is:
     // int setsockopt(SOCKET, int level, int optname, const char *optval, int optlen);
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yesPlease), sizeof(yesPlease)) == -1) {
-        LS_ERROR(_logger, "Unable to set reuse address socket option: " << getLastError());
+        log::Error(_logger, "Unable to set reuse address socket option: ", getLastError());
         return false;
     }
 #ifdef SO_REUSEPORT
@@ -282,9 +282,9 @@ bool Server::configureSocket(NativeSocketType fd) const {
         // function also configures accepted unix connections). It's only an
         // optimisation for us, so carry on if the socket type doesn't support it.
         if (errno == EOPNOTSUPP) {
-            LS_DEBUG(_logger, "SO_REUSEPORT not supported on this socket; continuing without it");
+            log::Error(_logger, "SO_REUSEPORT not supported on this socket; continuing without it");
         } else {
-            LS_ERROR(_logger, "Unable to set reuse port socket option: " << getLastError());
+            log::Error(_logger, "Unable to set reuse port socket option: ", getLastError());
             return false;
         }
     }
@@ -292,23 +292,23 @@ bool Server::configureSocket(NativeSocketType fd) const {
     if (_maxKeepAliveDrops > 0) {
         if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE,
                        reinterpret_cast<const char*>(&yesPlease), sizeof(yesPlease)) == -1) {
-            LS_ERROR(_logger, "Unable to enable keepalive: " << getLastError());
+            log::Error(_logger, "Unable to enable keepalive: ", getLastError());
             return false;
         }
         const int oneSecond = 1;
         if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE,
                        reinterpret_cast<const char*>(&oneSecond), sizeof(oneSecond)) == -1) {
-            LS_ERROR(_logger, "Unable to set idle probe: " << getLastError());
+            log::Error(_logger, "Unable to set idle probe: ", getLastError());
             return false;
         }
         if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL,
                        reinterpret_cast<const char*>(&oneSecond), sizeof(oneSecond)) == -1) {
-            LS_ERROR(_logger, "Unable to set idle interval: " << getLastError());
+            log::Error(_logger, "Unable to set idle interval: ", getLastError());
             return false;
         }
         if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT,
                        reinterpret_cast<const char*>(&_maxKeepAliveDrops), sizeof(_maxKeepAliveDrops)) == -1) {
-            LS_ERROR(_logger, "Unable to set keep alive count: " << getLastError());
+            log::Error(_logger, "Unable to set keep alive count: ", getLastError());
             return false;
         }
     }
@@ -322,7 +322,7 @@ void Server::terminate() {
 #ifndef _WIN32
     uint64_t one = 1;
     if (_eventFd != -1 && ::write(_eventFd, &one, sizeof(one)) == -1) {
-        LS_ERROR(_logger, "Unable to post a wake event: " << getLastError());
+        log::Error(_logger, "Unable to post a wake event: ", getLastError());
     }
 #else
     SetEvent(_eventFd);
@@ -335,20 +335,20 @@ bool Server::startListening(int port) {
 
 bool Server::startListening(uint32_t ipInHostOrder, int port) {
     if (_epollFd == EpollBadHandle || _eventFd == EpollBadHandle) {
-        LS_ERROR(_logger, "Unable to serve, did not initialize properly.");
+        log::Error(_logger, "Unable to serve, did not initialize properly.");
         return false;
     }
 
     auto port16 = static_cast<uint16_t>(port);
     if (port != port16) {
-        LS_ERROR(_logger, "Invalid port: " << port);
+        log::Error(_logger, "Invalid port: ", port);
         return false;
     }
     closeListenSocket(_listenSock);
     _listenPaused = false;
     _listenSock = socket(AF_INET, SOCK_STREAM, 0);
     if (_listenSock == InvalidSocket) {
-        LS_ERROR(_logger, "Unable to create listen socket: " << getLastError());
+        log::Error(_logger, "Unable to create listen socket: ", getLastError());
         return false;
     }
     ListenSocketGuard listenSocketGuard(_listenSock);
@@ -361,16 +361,16 @@ bool Server::startListening(uint32_t ipInHostOrder, int port) {
     sock.sin_addr.s_addr = htonl(ipInHostOrder);
     sock.sin_family = AF_INET;
     if (bind(_listenSock, reinterpret_cast<const sockaddr*>(&sock), sizeof(sock)) == -1) {
-        LS_ERROR(_logger, "Unable to bind socket: " << getLastError());
+        log::Error(_logger, "Unable to bind socket: ", getLastError());
         return false;
     }
     if (listen(_listenSock, 5) == -1) {
-        LS_ERROR(_logger, "Unable to listen on socket: " << getLastError());
+        log::Error(_logger, "Unable to listen on socket: ", getLastError());
         return false;
     }
     epoll_event event = {EPOLLIN, {this}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_ADD, _listenSock, &event) == -1) {
-        LS_ERROR(_logger, "Unable to add listen socket to epoll: " << getLastError());
+        log::Error(_logger, "Unable to add listen socket to epoll: ", getLastError());
         return false;
     }
 
@@ -378,7 +378,7 @@ bool Server::startListening(uint32_t ipInHostOrder, int port) {
 
     char buf[1024];
     ::gethostname(buf, sizeof(buf));
-    LS_INFO(_logger, "Listening on http://" << buf << ":" << port << "/");
+    log::Info(_logger, "Listening on http://", buf, ":", port, "/");
 
     return true;
 }
@@ -390,7 +390,7 @@ bool Server::startListeningUnix(const char* socketPath) {
     _listenPaused = false;
     _listenSock = socket(AF_UNIX, SOCK_STREAM, 0);
     if (_listenSock == InvalidSocket) {
-        LS_ERROR(_logger, "Unable to create unix listen socket: " << getLastError());
+        log::Error(_logger, "Unable to create unix listen socket: ", getLastError());
         return false;
     }
     ListenSocketGuard listenSocketGuard(_listenSock);
@@ -403,24 +403,24 @@ bool Server::startListeningUnix(const char* socketPath) {
     strncpy(sock.sun_path, socketPath, sizeof(sock.sun_path) - 1);
 
     if (bind(_listenSock, reinterpret_cast<const sockaddr*>(&sock), sizeof(sock)) == -1) {
-        LS_ERROR(_logger, "Unable to bind unix socket (" << socketPath << "): " << getLastError());
+        log::Error(_logger, "Unable to bind unix socket (", socketPath, "): ", getLastError());
         return false;
     }
 
     if (listen(_listenSock, 5) == -1) {
-        LS_ERROR(_logger, "Unable to listen on unix socket: " << getLastError());
+        log::Error(_logger, "Unable to listen on unix socket: ", getLastError());
         return false;
     }
 
     epoll_event event = {EPOLLIN, {this}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_ADD, _listenSock, &event) == -1) {
-        LS_ERROR(_logger, "Unable to add unix listen socket to epoll: " << getLastError());
+        log::Error(_logger, "Unable to add unix listen socket to epoll: ", getLastError());
         return false;
     }
 
     listenSocketGuard.release();
 
-    LS_INFO(_logger, "Listening on unix socket: http://unix:" << socketPath);
+    log::Info(_logger, "Listening on unix socket: http://unix:", socketPath);
 
     return true;
 }
@@ -433,7 +433,7 @@ void Server::handlePipe() {
         // Spin, draining the pipe until it returns EWOULDBLOCK or similar.
     }
     if (errno != EAGAIN || errno != EWOULDBLOCK) {
-        LS_ERROR(_logger, "Error from wakeFd read: " << getLastError());
+        log::Error(_logger, "Error from wakeFd read: ", getLastError());
         _terminate = true;
     }
 #endif
@@ -443,16 +443,13 @@ void Server::handlePipe() {
 
 Server::NewState Server::handleConnectionEvents(Connection* connection, uint32_t events) {
     if (events & ~(EPOLLIN | EPOLLOUT | EPOLLHUP | EPOLLERR)) {
-        LS_WARNING(_logger, "Got unhandled epoll event (" << EventBits(events) << ") on connection: "
-                                                          << formatAddress(connection->getRemoteAddress()));
+        log::Warning(_logger, "Got unhandled epoll event (", EventBits(events), ") on connection: ", formatAddress(connection->getRemoteAddress()));
         return NewState::Close;
     } else if (events & EPOLLERR) {
-        LS_INFO(_logger, "Error on socket (" << EventBits(events) << "): "
-                                             << formatAddress(connection->getRemoteAddress()));
+        log::Info(_logger, "Error on socket (", EventBits(events), "): ", formatAddress(connection->getRemoteAddress()));
         return NewState::Close;
     } else if (events & EPOLLHUP) {
-        LS_DEBUG(_logger, "Graceful hang-up (" << EventBits(events) << ") of socket: "
-                                               << formatAddress(connection->getRemoteAddress()));
+        log::Debug(_logger, "Graceful hang-up (", EventBits(events), ") of socket: ", formatAddress(connection->getRemoteAddress()));
         return NewState::Close;
     } else {
         if (events & EPOLLOUT) {
@@ -473,7 +470,7 @@ void Server::checkAndDispatchEpoll(int epollMillis) {
     int numEvents = epoll_wait(_epollFd, events, maxEvents, epollMillis);
     if (numEvents == -1) {
         if (errno != EINTR) {
-            LS_ERROR(_logger, "Error from epoll_wait: " << getLastError());
+            log::Error(_logger, "Error from epoll_wait: ", getLastError());
         }
         return;
     }
@@ -481,16 +478,15 @@ void Server::checkAndDispatchEpoll(int epollMillis) {
         static time_t lastWarnTime = 0;
         time_t now = time(nullptr);
         if (now - lastWarnTime >= 60) {
-            LS_WARNING(_logger, "Full event queue; may start starving connections. "
-                                "Will warn at most once a minute");
+            log::Warning(_logger, "Full event queue; may start starving connections. "
+                                  "Will warn at most once a minute");
             lastWarnTime = now;
         }
     }
     for (int i = 0; i < numEvents; ++i) {
         if (events[i].data.ptr == this) {
             if (events[i].events & ~EPOLLIN) {
-                LS_SEVERE(_logger, "Got unexpected event on listening socket ("
-                                       << EventBits(events[i].events) << ") - terminating");
+                log::Severe(_logger, "Got unexpected event on listening socket (", EventBits(events[i].events), ") - terminating");
                 _terminate = true;
                 break;
             }
@@ -501,8 +497,7 @@ void Server::checkAndDispatchEpoll(int epollMillis) {
             throw std::runtime_error("Win32 uses a seperate, native wake-up HANDLE as an event");
 #else
             if (events[i].events & ~EPOLLIN) {
-                LS_SEVERE(_logger, "Got unexpected event on management pipe ("
-                                       << EventBits(events[i].events) << ") - terminating");
+                log::Severe(_logger, "Got unexpected event on management pipe (", EventBits(events[i].events), ") - terminating");
                 _terminate = true;
                 break;
             }
@@ -521,20 +516,19 @@ void Server::checkAndDispatchEpoll(int epollMillis) {
     // closes etc before we call onDisconnect().
     for (auto connection : toBeDeleted) {
         if (_connections.find(connection) == _connections.end()) {
-            LS_SEVERE(_logger, "Attempt to delete connection we didn't know about: " << (void*) connection
-                                                                                     << formatAddress(connection->getRemoteAddress()));
+            log::Severe(_logger, "Attempt to delete connection we didn't know about: ", (void*) connection, formatAddress(connection->getRemoteAddress()));
             _terminate = true;
             break;
         }
-        LS_DEBUG(_logger, "Deleting connection: " << formatAddress(connection->getRemoteAddress()));
+        log::Debug(_logger, "Deleting connection: ", formatAddress(connection->getRemoteAddress()));
         delete connection;
 
         if (_listenPaused) {
-            LS_ERROR(_logger, "A connection has been closed and fds are available again, continue poll for _listenSock");
+            log::Error(_logger, "A connection has been closed and fds are available again, continue poll for _listenSock");
             _listenPaused = false;
             epoll_event event = {EPOLLIN, {this}};
             if (epoll_ctl(_epollFd, EPOLL_CTL_ADD, _listenSock, &event) == -1) {
-                LS_ERROR(_logger, "Unable to add listen socket to epoll: " << getLastError());
+                log::Error(_logger, "Unable to add listen socket to epoll: ", getLastError());
                 return;
             }
         }
@@ -542,7 +536,7 @@ void Server::checkAndDispatchEpoll(int epollMillis) {
 }
 
 void Server::setStaticPath(const char* staticPath) {
-    LS_INFO(_logger, "Serving content from " << staticPath);
+    log::Info(_logger, "Serving content from ", staticPath);
     _staticPath = staticPath;
 }
 
@@ -557,7 +551,7 @@ bool Server::serve(const char* staticPath, int port) {
 
 bool Server::loop() {
     if (_listenSock == InvalidSocket) {
-        LS_ERROR(_logger, "Server not initialised");
+        log::Error(_logger, "Server not initialised");
         return false;
     }
 
@@ -571,7 +565,7 @@ bool Server::loop() {
     }
     // Reasonable effort to ensure anything enqueued during terminate has a chance to run.
     processEventQueue();
-    LS_INFO(_logger, "Server terminating");
+    log::Info(_logger, "Server terminating");
     shutdown();
     return _expectedTerminate;
 }
@@ -581,11 +575,11 @@ Server::PollResult Server::poll(int millis) {
     if (_threadId == 0)
         _threadId = gettid();
     if (_threadId != gettid()) {
-        LS_ERROR(_logger, "poll() called from the wrong thread");
+        log::Error(_logger, "poll() called from the wrong thread");
         return PollResult::Error;
     }
     if (_listenSock == InvalidSocket) {
-        LS_ERROR(_logger, "Server not initialised");
+        log::Error(_logger, "Server not initialised");
         return PollResult::Error;
     }
     processEventQueue();
@@ -595,7 +589,7 @@ Server::PollResult Server::poll(int millis) {
 
     // Reasonable effort to ensure anything enqueued during terminate has a chance to run.
     processEventQueue();
-    LS_INFO(_logger, "Server terminating");
+    log::Info(_logger, "Server terminating");
     shutdown();
 
     return _expectedTerminate ? PollResult::Terminated : PollResult::Error;
@@ -611,9 +605,7 @@ void Server::processEventQueue() {
         time_t numSecondsSinceConnection = now - _connection.second;
         auto connection = _connection.first;
         if (connection->bytesReceived() == 0 && numSecondsSinceConnection >= _lameConnectionTimeoutSeconds) {
-            LS_INFO(_logger, formatAddress(connection->getRemoteAddress())
-                                 << " : Killing lame connection - no bytes received after "
-                                 << numSecondsSinceConnection << "s");
+            log::Info(_logger, formatAddress(connection->getRemoteAddress()), " : Killing lame connection - no bytes received after ", numSecondsSinceConnection, "s");
             toRemove.push_back(connection);
         }
     }
@@ -640,15 +632,15 @@ void Server::handleAccept() {
     if (fd == InvalidSocket) {
         if (errno == EMFILE || errno == ENFILE) {
             if (_connections.empty()) {
-                LS_ERROR(_logger, "Out of file descriptors and there are also no connections that might eventually close");
+                log::Error(_logger, "Out of file descriptors and there are also no connections that might eventually close");
                 return;
             }
-            LS_ERROR(_logger, "Out of file descriptors, stop polling for _listenSock until a Connection closes its fd");
+            log::Error(_logger, "Out of file descriptors, stop polling for _listenSock until a Connection closes its fd");
             _listenPaused = true;
             epoll_ctl(_epollFd, EPOLL_CTL_DEL, _listenSock, NULL);
             return;
         }
-        LS_ERROR(_logger, "Unable to accept: " << getLastError());
+        log::Error(_logger, "Unable to accept: ", getLastError());
         return;
     }
     if (!configureSocket(fd)) {
@@ -659,11 +651,11 @@ void Server::handleAccept() {
 #endif
         return;
     }
-    LS_INFO(_logger, formatAddress(address) << " : Accepted on descriptor " << fd);
+    log::Info(_logger, formatAddress(address), " : Accepted on descriptor ", fd);
     Connection* newConnection = new Connection(_logger, *this, fd, address);
     epoll_event event = {EPOLLIN, {newConnection}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_ADD, fd, &event) == -1) {
-        LS_ERROR(_logger, "Unable to add socket to epoll: " << getLastError());
+        log::Error(_logger, "Unable to add socket to epoll: ", getLastError());
         delete newConnection;
 #ifdef _WIN32
         closesocket(fd);
@@ -679,7 +671,7 @@ void Server::remove(Connection* connection) {
     checkThread();
     epoll_event event = {0, {connection}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_DEL, connection->getFd(), &event) == -1) {
-        LS_ERROR(_logger, "Unable to remove from epoll: " << getLastError());
+        log::Error(_logger, "Unable to remove from epoll: ", getLastError());
     }
     _connections.erase(connection);
 }
@@ -687,7 +679,7 @@ void Server::remove(Connection* connection) {
 bool Server::subscribeToWriteEvents(Connection* connection) {
     epoll_event event = {EPOLLIN | EPOLLOUT, {connection}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_MOD, connection->getFd(), &event) == -1) {
-        LS_ERROR(_logger, "Unable to subscribe to write events: " << getLastError());
+        log::Error(_logger, "Unable to subscribe to write events: ", getLastError());
         return false;
     }
     return true;
@@ -696,7 +688,7 @@ bool Server::subscribeToWriteEvents(Connection* connection) {
 bool Server::unsubscribeFromWriteEvents(Connection* connection) {
     epoll_event event = {EPOLLIN, {connection}};
     if (epoll_ctl(_epollFd, EPOLL_CTL_MOD, connection->getFd(), &event) == -1) {
-        LS_ERROR(_logger, "Unable to unsubscribe from write events: " << getLastError());
+        log::Error(_logger, "Unable to unsubscribe from write events: ", getLastError());
         return false;
     }
     return true;
@@ -706,7 +698,7 @@ void Server::addWebSocketHandler(const char* endpoint, std::shared_ptr<WebSocket
                                  bool allowCrossOriginRequests) {
     std::string path = endpoint;
     if (path.empty() || path[0] != '/') {
-        LS_WARNING(_logger, "WebSocket endpoint '" << path << "' lacks a leading '/'; registering it as '/" << path << "'");
+        log::Warning(_logger, "WebSocket endpoint '", path, "' lacks a leading '/'; registering it as '/", path, "'");
         path.insert(path.begin(), '/');
     }
     _webSocketHandlerMap[path] = {handler, allowCrossOriginRequests};
@@ -747,13 +739,13 @@ void Server::execute(std::function<void()> toExecute) {
     uint64_t one = 1;
     if (_eventFd != -1 && ::write(_eventFd, &one, sizeof(one)) == -1) {
         if (errno != EAGAIN && errno != EWOULDBLOCK) {
-            LS_ERROR(_logger, "Unable to post a wake event: " << getLastError());
+            log::Error(_logger, "Unable to post a wake event: ", getLastError());
         }
     }
 #else
     BOOL set = SetEvent(_eventFd);
     if (set == FALSE) {
-        LS_ERROR(_logger, "Unable to post a wake event: " << GetLastError());
+        log::Error(_logger, "Unable to post a wake event: ", GetLastError());
     }
 #endif
 }
@@ -781,30 +773,30 @@ std::string Server::getStatsDocument() const {
 }
 
 void Server::setLameConnectionTimeoutSeconds(int seconds) {
-    LS_INFO(_logger, "Setting lame connection timeout to " << seconds);
+    log::Info(_logger, "Setting lame connection timeout to ", seconds);
     _lameConnectionTimeoutSeconds = seconds;
 }
 
 void Server::setMaxKeepAliveDrops(int maxKeepAliveDrops) {
-    LS_INFO(_logger, "Setting max keep alive drops to " << maxKeepAliveDrops);
+    log::Info(_logger, "Setting max keep alive drops to ", maxKeepAliveDrops);
     _maxKeepAliveDrops = maxKeepAliveDrops;
 }
 
 void Server::setPerMessageDeflateEnabled(bool enabled) {
     if (!Config::deflateEnabled) {
-        LS_ERROR(_logger, "Ignoring request to enable deflate as Seasocks was compiled without support");
+        log::Error(_logger, "Ignoring request to enable deflate as Seasocks was compiled without support");
         return;
     }
-    LS_INFO(_logger, "Setting per-message deflate to " << (enabled ? "enabled" : "disabled"));
+    log::Info(_logger, "Setting per-message deflate to ", (enabled ? "enabled" : "disabled"));
     _perMessageDeflateEnabled = enabled;
 }
 
 void Server::setHttpCompressionEnabled(bool enabled) {
     if (!Config::deflateEnabled) {
-        LS_ERROR(_logger, "Ignoring request to enable HTTP compression as Seasocks was compiled without support");
+        log::Error(_logger, "Ignoring request to enable HTTP compression as Seasocks was compiled without support");
         return;
     }
-    LS_INFO(_logger, "Setting HTTP compression to " << (enabled ? "enabled" : "disabled"));
+    log::Info(_logger, "Setting HTTP compression to ", (enabled ? "enabled" : "disabled"));
     _httpCompressionEnabled = enabled;
 }
 
@@ -813,7 +805,7 @@ void Server::checkThread() const {
     if (thisTid != _threadId) {
         std::ostringstream o;
         o << "seasocks called on wrong thread : " << thisTid << " instead of " << _threadId;
-        LS_SEVERE(_logger, o.str());
+        log::Severe(_logger, o.str());
         throw std::runtime_error(o.str());
     }
 }
@@ -828,7 +820,7 @@ std::shared_ptr<Response> Server::handle(const Request& request) {
 }
 
 void Server::setClientBufferSize(size_t bytesToBuffer) {
-    LS_INFO(_logger, "Setting client buffer size to " << bytesToBuffer << " bytes");
+    log::Info(_logger, "Setting client buffer size to ", bytesToBuffer, " bytes");
     _clientBufferSize = bytesToBuffer;
 }
 

@@ -25,6 +25,23 @@
 
 #pragma once
 
+#if __has_include(<version>)
+#include <version>
+#endif
+
+#ifdef __cpp_lib_source_location
+#define HAS_SLOC true
+#include <source_location>
+#elif __has_include(<experimental/source_location>)
+#define HAS_SLOC true
+#include <experimental/source_location>
+#else
+#define HAS_SLOC false
+#endif
+
+#include <memory>
+#include <sstream>
+
 namespace seasocks {
 
 /**
@@ -45,13 +62,6 @@ public:
 
     virtual void log(Level level, const char* message) = 0;
 
-    void debug(const char* message, ...);
-    void access(const char* message, ...);
-    void info(const char* message, ...);
-    void warning(const char* message, ...);
-    void error(const char* message, ...);
-    void severe(const char* message, ...);
-
     static const char* levelToString(Level level) {
         switch (level) {
             case Level::Debug:
@@ -71,5 +81,137 @@ public:
         }
     }
 };
+
+namespace log {
+
+namespace detail {
+
+#ifdef __cpp_lib_source_location
+using source_location = std::source_location;
+#elif __has_include(<experimental/source_location>)
+using source_location = std::experimental::source_location;
+#else
+struct noop_location {
+    static noop_location current() {
+        return noop_location{};
+    }
+};
+using source_location = noop_location;
+#endif
+
+template <typename>
+inline constexpr bool logger_ptr_type = false;
+
+template <>
+inline constexpr bool logger_ptr_type<std::shared_ptr<seasocks::Logger>> = true;
+
+template <>
+inline constexpr bool logger_ptr_type<seasocks::Logger*> = true;
+
+#if HAS_SLOC == true
+inline constexpr std::string_view sloc_fname(const source_location& loc) {
+    std::string_view sv{loc.file_name()};
+    if (auto p = sv.rfind('/'); p != sv.npos)
+        sv.remove_prefix(p + 1);
+    return sv;
+}
+#endif
+
+inline void prepend_location([[maybe_unused]] std::ostringstream& os, [[maybe_unused]] const source_location& loc) {
+#if HAS_SLOC == true
+    os << '[' << sloc_fname(loc) << ':' << loc.line() << "] ";
+#else
+    (void) os;
+    (void) loc;
+#endif
+}
+}
+
+template <typename LoggerPtr, typename... Args>
+struct Debug {
+    explicit Debug(const LoggerPtr& logger, Args&&... args, const detail::source_location& loc = detail::source_location::current()) {
+        static_assert(detail::logger_ptr_type<LoggerPtr>);
+        std::ostringstream os_;
+        detail::prepend_location(os_, loc);
+        (os_ << ... << std::forward<Args>(args));
+        logger->log(seasocks::Logger::Level::Debug, os_.str().c_str());
+    }
+};
+
+template <typename LoggerPtr, typename... Args>
+struct Access {
+    explicit Access(const LoggerPtr& logger, Args&&... args, const detail::source_location& loc = detail::source_location::current()) {
+        static_assert(detail::logger_ptr_type<LoggerPtr>);
+        std::ostringstream os_;
+        detail::prepend_location(os_, loc);
+        (os_ << ... << std::forward<Args>(args));
+        logger->log(seasocks::Logger::Level::Access, os_.str().c_str());
+    }
+};
+
+template <typename LoggerPtr, typename... Args>
+struct Info {
+    explicit Info(const LoggerPtr& logger, Args&&... args, const detail::source_location& loc = detail::source_location::current()) {
+        static_assert(detail::logger_ptr_type<LoggerPtr>);
+        std::ostringstream os_;
+        detail::prepend_location(os_, loc);
+        (os_ << ... << std::forward<Args>(args));
+        logger->log(seasocks::Logger::Level::Info, os_.str().c_str());
+    }
+};
+
+template <typename LoggerPtr, typename... Args>
+struct Warning {
+    explicit Warning(const LoggerPtr& logger, Args&&... args, const detail::source_location& loc = detail::source_location::current()) {
+        static_assert(detail::logger_ptr_type<LoggerPtr>);
+        std::ostringstream os_;
+        detail::prepend_location(os_, loc);
+        (os_ << ... << std::forward<Args>(args));
+        logger->log(seasocks::Logger::Level::Warning, os_.str().c_str());
+    }
+};
+
+template <typename LoggerPtr, typename... Args>
+struct Error {
+    explicit Error(const LoggerPtr& logger, Args&&... args, const detail::source_location& loc = detail::source_location::current()) {
+        static_assert(detail::logger_ptr_type<LoggerPtr>);
+        std::ostringstream os_;
+        detail::prepend_location(os_, loc);
+        (os_ << ... << std::forward<Args>(args));
+        logger->log(seasocks::Logger::Level::Error, os_.str().c_str());
+    }
+};
+
+template <typename LoggerPtr, typename... Args>
+struct Severe {
+    explicit Severe(const LoggerPtr& logger, Args&&... args, const detail::source_location& loc = detail::source_location::current()) {
+        static_assert(detail::logger_ptr_type<LoggerPtr>);
+        std::ostringstream os_;
+        detail::prepend_location(os_, loc);
+        (os_ << ... << std::forward<Args>(args));
+        logger->log(seasocks::Logger::Level::Severe, os_.str().c_str());
+    }
+};
+
+
+// Deduction guides
+template <typename LoggerPtr, typename... Args>
+Debug(LoggerPtr, Args&&...) -> Debug<LoggerPtr, Args...>;
+
+template <typename LoggerPtr, typename... Args>
+Access(LoggerPtr, Args&&...) -> Access<LoggerPtr, Args...>;
+
+template <typename LoggerPtr, typename... Args>
+Info(LoggerPtr, Args&&...) -> Info<LoggerPtr, Args...>;
+
+template <typename LoggerPtr, typename... Args>
+Warning(LoggerPtr, Args&&...) -> Warning<LoggerPtr, Args...>;
+
+template <typename LoggerPtr, typename... Args>
+Error(LoggerPtr, Args&&...) -> Error<LoggerPtr, Args...>;
+
+template <typename LoggerPtr, typename... Args>
+Severe(LoggerPtr, Args&&...) -> Severe<LoggerPtr, Args...>;
+}
 
 } // namespace seasocks
