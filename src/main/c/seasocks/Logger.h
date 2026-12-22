@@ -82,9 +82,7 @@ public:
     }
 };
 
-} // namespace seasocks
-
-namespace sealog {
+namespace log {
 
 namespace detail {
 
@@ -215,3 +213,5 @@ Error(LoggerPtr, Args&&...) -> Error<LoggerPtr, Args...>;
 template <typename LoggerPtr, typename... Args>
 Severe(LoggerPtr, Args&&...) -> Severe<LoggerPtr, Args...>;
 }
+
+} // namespace seasocks
